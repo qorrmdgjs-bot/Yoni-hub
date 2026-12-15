@@ -8,7 +8,7 @@ import { fetchCompanyRating, isJinaKeyActive, jinaKeyStatus } from '@job/sites/j
 import { normalizeCompany } from '@job/lib/company';
 import { matchesCriteria, detectPerkTags, tierFromRating, buildReason, locationAllowed } from '@job/criteria';
 import { sendNtfy } from '@/utils/ntfy';
-import { supabase } from '@/lib/supabase';
+import { requireSupabase, supabase } from '@/lib/supabase';
 
 const JOB_NTFY_TOPIC = 'job-alert-yoni';
 const JOBPLANET_CACHE_DAYS = 30;
@@ -86,6 +86,10 @@ export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!isManual && cronSecret && authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  if (!supabase) {
+    return NextResponse.json({ error: '채용공고 데이터베이스가 연결되지 않았습니다.' }, { status: 503 });
   }
 
   try {
@@ -259,7 +263,7 @@ async function refreshExpiryDates(
   for (let i = 0; i < changed.length; i += EXPIRY_REFRESH_CHUNK) {
     const chunk = changed.slice(i, i + EXPIRY_REFRESH_CHUNK);
     await Promise.all(
-      chunk.map((c) => supabase.from('job_postings').update({ expires_at: c.expiresAt }).eq('id', c.id)),
+      chunk.map((c) => requireSupabase().from('job_postings').update({ expires_at: c.expiresAt }).eq('id', c.id)),
     );
   }
 
@@ -310,7 +314,7 @@ async function deletePostingsByIds(ids: number[]): Promise<number> {
   let deleted = 0;
   for (let i = 0; i < ids.length; i += DELETE_CHUNK) {
     const chunk = ids.slice(i, i + DELETE_CHUNK);
-    const { data } = await supabase.from('job_postings').delete().in('id', chunk).eq('starred', false).select('id');
+    const { data } = await requireSupabase().from('job_postings').delete().in('id', chunk).eq('starred', false).select('id');
     deleted += (data ?? []).length;
   }
   return deleted;
@@ -332,7 +336,7 @@ function sameInstant(a: string | null, b: string | null): boolean {
  * 마감일을 안 주는 사이트(원티드)나 상시채용은 expires_at이 null이라 대상이 아니다.
  */
 async function deleteExpiredPostings(): Promise<number> {
-  const { data } = await supabase
+  const { data } = await requireSupabase()
     .from('job_postings')
     .delete()
     .lt('expires_at', new Date().toISOString())
@@ -351,7 +355,7 @@ async function deleteExpiredPostings(): Promise<number> {
  * 백필로 등급이 바뀌어도 알림은 다시 보내지 않는다 — 이미 알린 공고이기 때문.
  */
 async function backfillMissingRatings(stats: JobplanetStats): Promise<number> {
-  const { data } = await supabase
+  const { data } = await requireSupabase()
     .from('job_postings')
     .select('id, source_site, external_id, title, company, location, employment_type, career_text, perk_tags, url')
     .is('jobplanet_rating', null)
@@ -404,7 +408,7 @@ async function backfillMissingRatings(stats: JobplanetStats): Promise<number> {
       alwaysOpen: false,
     };
 
-    await supabase
+    await requireSupabase()
       .from('job_postings')
       .update({ jobplanet_rating: rating, recommend_tier: tier, reason: buildReason(posting, rating, tier, perkTags) })
       .eq('id', row.id);
@@ -447,7 +451,7 @@ function collectCodes(err: unknown): string | null {
 
 async function handleAdapterFailure(site: SourceSite, message: string, prevHealth?: AdapterHealthRow) {
   const alreadyAlerted = !!prevHealth?.alerted_at;
-  await supabase
+  await requireSupabase()
     .from('job_adapter_health')
     .upsert(
       { source_site: site, last_error: message, alerted_at: alreadyAlerted ? prevHealth!.alerted_at : new Date().toISOString() },
@@ -460,11 +464,11 @@ async function handleAdapterFailure(site: SourceSite, message: string, prevHealt
 
 async function handleAdapterSuccess(site: SourceSite, prevHealth?: AdapterHealthRow) {
   if (prevHealth?.alerted_at) {
-    await supabase
+    await requireSupabase()
       .from('job_adapter_health')
       .upsert({ source_site: site, last_success_at: new Date().toISOString(), alerted_at: null }, { onConflict: 'source_site' });
   } else {
-    await supabase
+    await requireSupabase()
       .from('job_adapter_health')
       .upsert({ source_site: site, last_success_at: new Date().toISOString() }, { onConflict: 'source_site' });
   }
@@ -482,7 +486,7 @@ async function getJobplanetRating(company: string, stats: JobplanetStats): Promi
   const key = normalizeCompany(company);
   if (!key) return null;
 
-  const { data } = await supabase.from('jobplanet_ratings_cache').select('*').eq('company_normalized', key).maybeSingle();
+  const { data } = await requireSupabase().from('jobplanet_ratings_cache').select('*').eq('company_normalized', key).maybeSingle();
   const cached = data as RatingCacheRow | null;
   if (cached) {
     const ageDays = (Date.now() - new Date(cached.fetched_at).getTime()) / (1000 * 60 * 60 * 24);
@@ -495,7 +499,7 @@ async function getJobplanetRating(company: string, stats: JobplanetStats): Promi
     const result = await fetchCompanyRating(company);
     // 조회 자체는 성공했으므로 결과를 캐싱한다. 평점을 못 찾은 경우(null)도
     // 짧은 TTL로 캐싱해, 잡플래닛에 아예 없는 회사를 매 사이클 다시 뒤지지 않게 한다.
-    await supabase.from('jobplanet_ratings_cache').upsert(
+    await requireSupabase().from('jobplanet_ratings_cache').upsert(
       {
         company_normalized: key,
         rating: result?.rating ?? null,

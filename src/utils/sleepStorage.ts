@@ -73,7 +73,7 @@ export function updateSleepSettings(settings: Partial<SleepSettings>): void {
 async function syncEntryToSupabase(entry: SleepEntry) {
   try {
     await supabase
-      .from('sleep_entries')
+      ?.from('sleep_entries')
       .upsert(
         {
           date: entry.date,
@@ -90,7 +90,7 @@ async function syncEntryToSupabase(entry: SleepEntry) {
 
 async function syncDeleteFromSupabase(date: string) {
   try {
-    await supabase.from('sleep_entries').delete().eq('date', date);
+    await supabase?.from('sleep_entries').delete().eq('date', date);
   } catch {
     // 네트워크 오류 시 로컬만 유지
   }
@@ -99,7 +99,7 @@ async function syncDeleteFromSupabase(date: string) {
 async function syncSettingsToSupabase(settings: SleepSettings) {
   try {
     await supabase
-      .from('sleep_settings')
+      ?.from('sleep_settings')
       .update({
         goal_hours: settings.goalHours,
         updated_at: new Date().toISOString(),
@@ -113,6 +113,7 @@ async function syncSettingsToSupabase(settings: SleepSettings) {
 // 앱 시작 시 Supabase에서 데이터 불러오기
 export async function loadFromSupabase(): Promise<SleepData | null> {
   try {
+    if (!supabase) return null;
     const [entriesRes, settingsRes] = await Promise.all([
       supabase.from('sleep_entries').select('*').order('date', { ascending: true }),
       supabase.from('sleep_settings').select('*').limit(1).single(),

@@ -96,6 +96,19 @@ function StarIcon({ filled }: { filled: boolean }) {
 }
 
 export default function JobPage() {
+  if (!supabase) {
+    return (
+      <main className="mx-auto max-w-2xl px-5 py-6">
+        <Link href="/">← 홈</Link>
+        <h1 className="mt-4 text-xl font-bold">채용공고</h1>
+        <p>이 환경에는 채용공고 데이터베이스가 연결되지 않아 검색과 저장을 사용할 수 없어요.</p>
+      </main>
+    );
+  }
+  return <JobFinder db={supabase} />;
+}
+
+function JobFinder({ db }: { db: NonNullable<typeof supabase> }) {
   const [postings, setPostings] = useState<PostingRow[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const [viewTab, setViewTab] = useState<'all' | 'starred'>('all');
@@ -114,13 +127,19 @@ export default function JobPage() {
 
   const loadPostings = useCallback(async () => {
     // 평점 없음·2점 미만을 숨기면서 실제로 보이는 건수가 줄어, 넉넉히 받아온다.
-    const { data } = await supabase.from('job_postings').select('*').order('first_seen_at', { ascending: false }).limit(300);
-    setPostings((data ?? []) as PostingRow[]);
-    setLoading(false);
-  }, []);
+    const { data } = await db.from('job_postings').select('*').order('first_seen_at', { ascending: false }).limit(300);
+    return (data ?? []) as PostingRow[];
+  }, [db]);
 
   useEffect(() => {
-    loadPostings();
+    let active = true;
+    loadPostings().then(rows => {
+      if (active) {
+        setPostings(rows);
+        setLoading(false);
+      }
+    });
+    return () => { active = false; };
   }, [loadPostings]);
 
   const handleManualCheck = async () => {
@@ -130,7 +149,7 @@ export default function JobPage() {
       const res = await fetch('/api/cron/job-check?manual=true');
       const result: CheckResult = await res.json();
       setLastCheck(result);
-      await loadPostings();
+      setPostings(await loadPostings());
     } catch {
       setLastCheck({ matchedCount: 0, newCount: 0, notifiedCount: 0, excludedCount: 0, authFailures: [], error: '확인 실패' });
     }
@@ -140,13 +159,13 @@ export default function JobPage() {
   const toggleStar = async (p: PostingRow) => {
     const next = !p.starred;
     setPostings((prev) => prev.map((row) => (row.id === p.id ? { ...row, starred: next } : row)));
-    await supabase.from('job_postings').update({ starred: next }).eq('id', p.id);
+    await db.from('job_postings').update({ starred: next }).eq('id', p.id);
   };
 
   const toggleDismiss = async (p: PostingRow) => {
     const next = !p.dismissed;
     setPostings((prev) => prev.map((row) => (row.id === p.id ? { ...row, dismissed: next } : row)));
-    await supabase.from('job_postings').update({ dismissed: next }).eq('id', p.id);
+    await db.from('job_postings').update({ dismissed: next }).eq('id', p.id);
   };
 
   const toggleCompany = (company: string) =>
