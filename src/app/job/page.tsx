@@ -31,6 +31,7 @@ interface CheckResult {
   excludedCount: number;
   expiredCount?: number;
   authFailures: string[];
+  perSite?: { remember?: { ok: boolean; publicSearch?: boolean } };
   error?: string;
 }
 
@@ -262,7 +263,13 @@ export default function JobPage() {
               : lastCheck.notifiedCount > 0
                 ? `조건에 맞는 새 공고 ${lastCheck.notifiedCount}건 · 알림을 보냈어요`
                 : `변동 없음 · 조건 일치 ${lastCheck.matchedCount}건 확인`}
-            {lastCheck.authFailures.length > 0 && (
+            {lastCheck.perSite?.remember?.ok && lastCheck.perSite.remember.publicSearch && (
+              <p className="mt-0.5 text-gray-500 text-xs">리멤버 로그인 상태를 확인할 수 없어 공개 공고를 검색했어요.</p>
+            )}
+            {lastCheck.perSite?.remember?.ok === false && !lastCheck.authFailures?.includes('remember') && (
+              <p className="mt-0.5 text-amber-600 text-xs">리멤버 공고를 불러오지 못했어요.</p>
+            )}
+            {lastCheck.authFailures?.length > 0 && (
               <p className="mt-0.5 text-amber-600 text-xs">
                 {lastCheck.authFailures.map((s) => SITE_LABEL[s] ?? s).join(', ')} 인증/세션 확인 필요
               </p>

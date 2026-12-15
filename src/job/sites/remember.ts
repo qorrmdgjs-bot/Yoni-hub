@@ -1,23 +1,6 @@
 import type { JobPosting, SiteAdapterResult } from './types';
 
-/**
- * 리멤버 비공식 API. 로그인 필요 — 사용자가 DevTools Network 탭에서 직접 캡처한
- * 요청을 그대로 재현한다(2026-09 실검증 완료).
- *
- * POST https://career-api.rememberapp.co.kr/job_postings/search
- * 인증: Authorization 헤더 하나(`Token token=<값>`) — 쿠키 전체가 아니라 토큰 하나라
- *   REMEMBER_AUTH_TOKEN 환경변수에 그 값을 통째로 넣으면 된다(예:
- *   "Token token=25c1ad0a3361354240e222dce991fabd"). 사람인/원티드/잡코리아보다
- *   구조는 훨씬 단순하지만, 이 토큰도 언젠가 만료된다 — 만료되면 401을 반환해
- *   authFailed로 처리한다.
- *
- * 응답 필드(실검증): data[].{ id, title, organization:{name}, addresses:[{address_level1,
- *   address_level2}], min_experience, max_experience, job_description, qualifications,
- *   introduction, preferred_qualifications, additional_information, recruiting_process,
- *   starts_at }. 고용형태를 나타내는 전용 필드는 없어 본문 텍스트에서 "정규직"/
- *   "계약직" 등의 단어로 판단한다(사람인과 동일한 방식).
- */
-
+// 공개 검색이 기본이며 REMEMBER_AUTH_TOKEN이 있으면 개인화 검색을 시도한다.
 const KEYWORDS = ['회계', '경영지원'];
 const HEADERS_BASE = {
   accept: 'application/json, text/plain, */*',
@@ -54,22 +37,11 @@ interface RawPosting {
 }
 
 export async function fetchPostings(): Promise<SiteAdapterResult> {
-  const authToken = process.env.REMEMBER_AUTH_TOKEN;
-  if (!authToken) {
-    return { postings: [], authFailed: true, authFailReason: 'REMEMBER_AUTH_TOKEN 환경변수가 비어 있음' };
-  }
-  // 토큰을 통째로 복사하다 보면 "authorization:"까지 따라오거나 "Token token=" 접두사가
-  // 빠지기 쉽다. 값은 못 보여줘도 형식이 틀렸다는 건 알려줄 수 있다.
-  if (!/^Token token=/.test(authToken.trim())) {
-    return {
-      postings: [],
-      authFailed: true,
-      authFailReason: `토큰 형식이 "Token token=..."이 아님 (현재 앞부분: "${authToken.trim().slice(0, 12)}...")`,
-    };
-  }
-
+  const configured = process.env.REMEMBER_AUTH_TOKEN?.trim().replace(/^authorization:\s*/i, '');
+  const token = configured?.match(/^(?:Token\s+token=)?([a-zA-Z0-9._~-]+)$/i)?.[1];
+  let authorization = token ? `Token token=${token}` : undefined;
   const byId = new Map<string, JobPosting>();
-  let authOk = false;
+  let publicSearch = !authorization;
 
   for (const kw of KEYWORDS) {
     const body = {
@@ -87,39 +59,40 @@ export async function fetchPostings(): Promise<SiteAdapterResult> {
       job_posting_list_ab_test: 'B',
     };
 
-    const res = await fetch('https://career-api.rememberapp.co.kr/job_postings/search', {
+    const search = (auth?: string) => fetch('https://career-api.rememberapp.co.kr/job_postings/search', {
       method: 'POST',
-      headers: { ...HEADERS_BASE, authorization: authToken },
+      headers: auth ? { ...HEADERS_BASE, authorization: auth } : HEADERS_BASE,
       body: JSON.stringify(body),
     });
 
+    let res = await search(authorization);
+    if (authorization && (res.status === 401 || res.status === 403)) {
+      authorization = undefined;
+      publicSearch = true;
+      res = await search();
+    }
     if (res.status === 401 || res.status === 403) {
-      return { postings: [], authFailed: true, authFailReason: `토큰이 거부됨 (http ${res.status})` };
+      return {
+        postings: [...byId.values()],
+        authFailed: true,
+        authFailReason: `리멤버 공개 검색 거부 (HTTP ${res.status})`,
+      };
     }
     if (!res.ok) throw new Error(`remember http ${res.status}`);
 
     const json = (await res.json()) as RememberResponse;
+    if (!Array.isArray(json.data)) throw new Error('remember 응답에 공고 목록이 없음');
 
-    // 토큰이 만료돼도 401이 오지 않는다 — 실측 결과 무효 토큰이든 헤더가 아예 없든
-    // 200에 "비로그인 공개 결과"가 그대로 온다. 유일하게 구분되는 신호가 이 user_id로,
-    // 인증이 먹으면 숫자, 아니면 null이다. 이걸 안 보면 토큰이 죽어도 아무도 모른 채
-    // 개인화 없는 결과만 계속 받게 된다.
-    if (json.meta?.logger_info?.user_meta_data?.user_id != null) authOk = true;
+    // 만료된 토큰에도 200과 공개 공고가 온다. 로그인 여부는 검색 성공과 별개다.
+    if (json.meta?.logger_info?.user_meta_data?.user_id == null) publicSearch = true;
 
-    for (const raw of json.data ?? []) {
+    for (const raw of json.data) {
       const posting = toJobPosting(raw);
       if (posting) byId.set(posting.externalId, posting);
     }
   }
 
-  // 토큰이 죽었어도 공개 결과는 쓸모가 있으니 버리지 않고, 갱신 필요만 알린다.
-  return {
-    postings: [...byId.values()],
-    authFailed: !authOk,
-    authFailReason: authOk
-      ? undefined
-      : '요청은 200인데 로그인 사용자로 인식되지 않음 — 비로그인 상태에서 받은 토큰일 가능성이 큼',
-  };
+  return { postings: [...byId.values()], publicSearch };
 }
 
 function toJobPosting(raw: RawPosting): JobPosting | null {

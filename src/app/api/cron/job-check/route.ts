@@ -115,8 +115,7 @@ export async function GET(request: NextRequest) {
           `${site} 인증/세션 만료${result.value.authFailReason ? ` — ${result.value.authFailReason}` : ''}`,
           healthMap.get(site),
         );
-        // 인증이 풀려도 받아온 공고가 있으면 버리지 않는다 — 리멤버는 토큰이 죽어도
-        // 개인화만 빠진 공개 결과를 주기 때문에 그대로 쓰는 편이 낫다.
+        // 일부 키워드만 성공해도 수집된 공고는 유지한다.
         candidates.push(...result.value.postings);
         continue;
       }
@@ -204,7 +203,11 @@ export async function GET(request: NextRequest) {
         ADAPTERS.map((a, i) => [
           a.site,
           results[i].status === 'fulfilled'
-            ? { ok: !results[i].value.authFailed, authFailed: !!results[i].value.authFailed }
+            ? {
+                ok: !results[i].value.authFailed,
+                authFailed: !!results[i].value.authFailed,
+                publicSearch: results[i].value.publicSearch,
+              }
             : { ok: false, error: describeError((results[i] as PromiseRejectedResult).reason) },
         ]),
       ),
