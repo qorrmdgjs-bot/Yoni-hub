@@ -34,7 +34,7 @@
 - Supabase + Anthropic SDK — AI 분석 기능 전용
 - **Job Finder**는 사람인·원티드·잡코리아·리멤버(전부 비공식 API) + 잡플래닛(회사 평점)을
   주기적으로 조회해 조건에 맞는 새 공고를 Supabase에 기록하고 ntfy로 알린다(`src/job/`,
-  `/job`). 리멤버만 로그인 토큰이 필요하고 나머지는 로그인 없이 동작한다.
+  `/job`). 네 사이트 모두 로그인 없이 검색할 수 있다.
 
 ## 폴더 구조
 
@@ -72,14 +72,11 @@ ANTHROPIC_API_KEY=...
 
 Job Finder(채용공고 알림)를 로컬에서 완전히 돌리려면 위 Supabase 값에 더해
 [`supabase/job-alert-schema.sql`](./supabase/job-alert-schema.sql)을 대시보드에서 먼저 실행해야 한다.
-사람인·원티드·잡코리아는 로그인·API 키 없이 바로 동작한다. 리멤버만 아래 환경변수가
-필요하다(없으면 리멤버만 "인증 실패"로 표시되고 나머지 3개 사이트는 그대로 동작한다).
-값이 만료되면 사용자가 리멤버에 로그인한 채 DevTools Network 탭에서 `job_postings/search`
-요청의 `authorization` 헤더 값을 다시 캡처해 갱신해야 한다:
-
-```
-REMEMBER_AUTH_TOKEN=Token token=...   # 리멤버 로그인 후 DevTools로 캡처한 Authorization 헤더 값
-```
+리멤버 개인화 검색을 원할 때만 서버 환경변수 `REMEMBER_AUTH_TOKEN`을 설정한다.
+토큰이 없거나 거부되면 공개 검색으로 전환한다. 로그인 상태가 확인되지 않으면
+수동 확인 결과에 공개 검색 안내가 표시된다. 개인화를 복구하려면 리멤버 로그인 후
+DevTools Network 탭의 `job_postings/search` 요청에서 Authorization 값을 확인해
+서버 환경변수를 갱신하고 재배포한다. 토큰은 저장소나 로그에 남기지 않는다.
 
 ## 배포
 

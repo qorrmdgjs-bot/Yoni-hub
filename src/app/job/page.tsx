@@ -31,6 +31,7 @@ interface CheckResult {
   excludedCount: number;
   expiredCount?: number;
   authFailures: string[];
+  perSite?: { remember?: { ok: boolean; publicSearch?: boolean } };
   error?: string;
 }
 
@@ -95,6 +96,19 @@ function StarIcon({ filled }: { filled: boolean }) {
 }
 
 export default function JobPage() {
+  if (!supabase) {
+    return (
+      <main className="mx-auto max-w-2xl px-5 py-6">
+        <Link href="/">← 홈</Link>
+        <h1 className="mt-4 text-xl font-bold">채용공고</h1>
+        <p>이 환경에는 채용공고 데이터베이스가 연결되지 않아 검색과 저장을 사용할 수 없어요.</p>
+      </main>
+    );
+  }
+  return <JobFinder db={supabase} />;
+}
+
+function JobFinder({ db }: { db: NonNullable<typeof supabase> }) {
   const [postings, setPostings] = useState<PostingRow[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const [viewTab, setViewTab] = useState<'all' | 'starred'>('all');
@@ -113,13 +127,19 @@ export default function JobPage() {
 
   const loadPostings = useCallback(async () => {
     // 평점 없음·2점 미만을 숨기면서 실제로 보이는 건수가 줄어, 넉넉히 받아온다.
-    const { data } = await supabase.from('job_postings').select('*').order('first_seen_at', { ascending: false }).limit(300);
-    setPostings((data ?? []) as PostingRow[]);
-    setLoading(false);
-  }, []);
+    const { data } = await db.from('job_postings').select('*').order('first_seen_at', { ascending: false }).limit(300);
+    return (data ?? []) as PostingRow[];
+  }, [db]);
 
   useEffect(() => {
-    loadPostings();
+    let active = true;
+    loadPostings().then(rows => {
+      if (active) {
+        setPostings(rows);
+        setLoading(false);
+      }
+    });
+    return () => { active = false; };
   }, [loadPostings]);
 
   const handleManualCheck = async () => {
@@ -129,7 +149,7 @@ export default function JobPage() {
       const res = await fetch('/api/cron/job-check?manual=true');
       const result: CheckResult = await res.json();
       setLastCheck(result);
-      await loadPostings();
+      setPostings(await loadPostings());
     } catch {
       setLastCheck({ matchedCount: 0, newCount: 0, notifiedCount: 0, excludedCount: 0, authFailures: [], error: '확인 실패' });
     }
@@ -139,13 +159,13 @@ export default function JobPage() {
   const toggleStar = async (p: PostingRow) => {
     const next = !p.starred;
     setPostings((prev) => prev.map((row) => (row.id === p.id ? { ...row, starred: next } : row)));
-    await supabase.from('job_postings').update({ starred: next }).eq('id', p.id);
+    await db.from('job_postings').update({ starred: next }).eq('id', p.id);
   };
 
   const toggleDismiss = async (p: PostingRow) => {
     const next = !p.dismissed;
     setPostings((prev) => prev.map((row) => (row.id === p.id ? { ...row, dismissed: next } : row)));
-    await supabase.from('job_postings').update({ dismissed: next }).eq('id', p.id);
+    await db.from('job_postings').update({ dismissed: next }).eq('id', p.id);
   };
 
   const toggleCompany = (company: string) =>
@@ -262,7 +282,13 @@ export default function JobPage() {
               : lastCheck.notifiedCount > 0
                 ? `조건에 맞는 새 공고 ${lastCheck.notifiedCount}건 · 알림을 보냈어요`
                 : `변동 없음 · 조건 일치 ${lastCheck.matchedCount}건 확인`}
-            {lastCheck.authFailures.length > 0 && (
+            {lastCheck.perSite?.remember?.ok && lastCheck.perSite.remember.publicSearch && (
+              <p className="mt-0.5 text-gray-500 text-xs">리멤버 로그인 상태를 확인할 수 없어 공개 공고를 검색했어요.</p>
+            )}
+            {lastCheck.perSite?.remember?.ok === false && !lastCheck.authFailures?.includes('remember') && (
+              <p className="mt-0.5 text-amber-600 text-xs">리멤버 공고를 불러오지 못했어요.</p>
+            )}
+            {lastCheck.authFailures?.length > 0 && (
               <p className="mt-0.5 text-amber-600 text-xs">
                 {lastCheck.authFailures.map((s) => SITE_LABEL[s] ?? s).join(', ')} 인증/세션 확인 필요
               </p>

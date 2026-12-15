@@ -74,7 +74,7 @@ export function updateSettings(settings: Partial<UserSettings>): void {
 async function syncEntryToSupabase(entry: WeightEntry) {
   try {
     await supabase
-      .from('weight_entries')
+      ?.from('weight_entries')
       .upsert(
         {
           date: entry.date,
@@ -93,7 +93,7 @@ async function syncEntryToSupabase(entry: WeightEntry) {
 
 async function syncDeleteFromSupabase(date: string) {
   try {
-    await supabase.from('weight_entries').delete().eq('date', date);
+    await supabase?.from('weight_entries').delete().eq('date', date);
   } catch {
     // 네트워크 오류 시 로컬만 유지
   }
@@ -102,7 +102,7 @@ async function syncDeleteFromSupabase(date: string) {
 async function syncSettingsToSupabase(settings: UserSettings) {
   try {
     await supabase
-      .from('user_settings')
+      ?.from('user_settings')
       .update({
         goal_weight: settings.goalWeight,
         height: settings.height,
@@ -117,6 +117,7 @@ async function syncSettingsToSupabase(settings: UserSettings) {
 // 앱 시작 시 Supabase에서 데이터 불러오기
 export async function loadFromSupabase(): Promise<WeightData | null> {
   try {
+    if (!supabase) return null;
     const [entriesRes, settingsRes] = await Promise.all([
       supabase.from('weight_entries').select('*').order('date', { ascending: true }),
       supabase.from('user_settings').select('*').limit(1).single(),
